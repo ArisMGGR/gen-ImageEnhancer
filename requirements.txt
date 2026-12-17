@@ -1,0 +1,24 @@
+# PyTorch with CUDA 13.0 (NVIDIA GPUs, driver 580 or newer). Pinned to a CUDA
+# build because PyPI only has the CPU build of the newest versions. On a PC
+# without an NVIDIA GPU it still installs and the app falls back to the CPU.
+# Not the newest torch on purpose: Windows Smart App Control blocks DLLs that are
+# too new to have a reputation yet (torch 2.16 was blocked, 2.14.1 loads).
+--extra-index-url https://download.pytorch.org/whl/cu130
+torch==2.14.1+cu130
+torchvision==0.29.1+cu130
+
+spandrel==0.4.2 # loads Real-ESRGAN and other upscaling models (.pth / .safetensors)
+PySide6==6.12.1 # GUI
+Pillow==13.0.0  # image loading / saving, .ico export
+numpy==2.5.5
+vtracer==1.0.0  # raster -> vector tracing for flat logos
+
+# Everything is pinned to versions known to load: setup_wizard.py runs
+# pip install --upgrade, and Smart App Control may block a brand-new release.
+
+# Background removal. Pinned like torch: Smart App Control blocked scipy 1.18.1's
+# DLLs; 1.17.1 loads. onnxruntime-gpu runs BiRefNet on CUDA using PyTorch's
+# CUDA/cuDNN DLLs, and falls back to the CPU on other PCs.
+onnxruntime-gpu==1.32.0
+scipy==1.17.1
+pytest==9.2.0   # tests

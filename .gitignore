@@ -1,0 +1,82 @@
+# ---------------------------------------------------------------------------
+# Secrets and local config. Never commit (includes conf.env.bak and copies).
+# Only the *.example files are tracked.
+# ---------------------------------------------------------------------------
+conf.env*
+!conf.env.example
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environment (created by setup_wizard.py; .venv/env from older setups)
+venv/
+.venv/
+env/
+
+# Test cache
+.pytest_cache/
+
+# ---------------------------------------------------------------------------
+# Runtime output: daily logs (logs/YYYY-MM-DD.log), partial downloads, temp files
+# ---------------------------------------------------------------------------
+logs/
+*.log
+*.tmp
+*.part
+*.bak
+
+# Windows shortcut made by setup_wizard.py (holds absolute paths of this PC)
+*.lnk
+
+# ---------------------------------------------------------------------------
+# Local audit reports (code-check plugin) and Claude local settings
+# ---------------------------------------------------------------------------
+tests/FINDINGS.md
+tests/LOG.md
+tests/VERIFY.md
+tests/PASSES.md
+.claude/settings.local.json
+CLAUDE.local.md
+
+# ---------------------------------------------------------------------------
+# Editors and IDEs
+# ---------------------------------------------------------------------------
+.idea/
+*.iml
+.vscode/
+*.swp
+*~
+
+# ---------------------------------------------------------------------------
+# OS junk
+# ---------------------------------------------------------------------------
+Thumbs.db
+desktop.ini
+.DS_Store
+$RECYCLE.BIN/
+
+# ---------------------------------------------------------------------------
+# Project-specific
+# ---------------------------------------------------------------------------
+# Downloaded AI model weights (large; fetched by setup_wizard.py / core/models.py)
+models/*
+!models/.gitkeep
+# Same weights wherever MODELS_DIR points inside the project
+*.pth
+*.onnx
+*.safetensors
+# Images the user enhanced while testing locally
+output/
+# Private planning notes (describe this PC's hardware and setup)
+PLAN.md
