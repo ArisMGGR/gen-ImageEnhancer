@@ -11,7 +11,7 @@ from PIL import Image, ImageFilter, ImageOps
 
 from core.engines import ENGINES, no_progress
 from core.flatten import find_palette, flatten_colors
-from core.imageops import fit_to_box, to_rgba
+from core.imageops import fit_to_box, fitted_box, split_alpha, to_rgba
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +37,7 @@ class Result:
     seconds: float
     notes: list[str] = field(default_factory=list)
     cutout: object | None = None         # background.Cutout, made on request
+    content: tuple[int, int, int, int] | None = None   # area inside the padding; None: no padding
 
 
 def load_image(path: str | Path) -> tuple[Image.Image, str]:
@@ -63,15 +64,16 @@ def _quantize_palette(img: Image.Image) -> Image.Image:
     return snapped
 
 
-def _cleanup(img: Image.Image, job: Job, progress) -> tuple[Image.Image, str]:
+def _cleanup(img: Image.Image, job: Job, factor: int, progress) -> tuple[Image.Image, str]:
     if job.engine == "pixel":
         return _quantize_palette(img), "JPEG cleanup: palette snapped"
-    if job.engine == "ai":
+    if job.engine == "ai" and factor > 1:   # factor 1: the upscaler itself does not run
         return img, "JPEG cleanup: done by the AI model itself"
     ai = ENGINES["ai"]
     if ai.ready():
         return ai.cleanup(img, progress), "JPEG cleanup: AI pre-pass"
-    rgb = img.convert("RGB").filter(ImageFilter.MedianFilter(3))
+    # split_alpha: the filter must not see the black of transparent pixels.
+    rgb = split_alpha(img)[0].filter(ImageFilter.MedianFilter(3))
     rgb.putalpha(img.getchannel("A"))
     return rgb, "JPEG cleanup: median filter (no AI model available)"
 
@@ -94,11 +96,12 @@ def run(src: Image.Image, job: Job, progress=no_progress) -> Result:
                          Image.Resampling.NEAREST)
         notes.append(f"Reduced to native pixel size {img.width}x{img.height} first")
 
+    # The smaller ratio: fit_to_box fits the image inside the output size.
+    factor = max(1, math.ceil(min(out_w / img.width, out_h / img.height) - 1e-9))
     if job.jpeg_cleanup:
-        img, note = _cleanup(img, job, progress)
+        img, note = _cleanup(img, job, factor, progress)
         notes.append(note)
 
-    factor = max(1, math.ceil(max(out_w / img.width, out_h / img.height) - 1e-9))
     log.info("Enhancing %dx%d -> %dx%d with %s/%s (engine factor x%d)",
              src.width, src.height, out_w, out_h, job.engine, job.choice or "-", factor)
 
@@ -110,9 +113,12 @@ def run(src: Image.Image, job: Job, progress=no_progress) -> Result:
         if len(palette) >= 2:   # fewer: flatten_colors leaves the image unchanged
             notes.append(f"Colors flattened to {len(palette)} main colors")
     nearest = job.engine == "pixel" and job.choice == "nearest"
+    content = None
     if big.size != (out_w, out_h):
+        box = fitted_box(big.size, (out_w, out_h))
+        content = box if box != (0, 0, out_w, out_h) else None
         big = fit_to_box(big, (out_w, out_h), nearest=nearest)
 
     seconds = time.perf_counter() - started
     log.info("Finished in %.2f s", seconds)
-    return Result(big, seconds, notes)
+    return Result(big, seconds, notes, content=content)

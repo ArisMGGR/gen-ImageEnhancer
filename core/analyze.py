@@ -52,9 +52,11 @@ def detect_block_scale(img: Image.Image, max_scale: int = 16) -> tuple[int, bool
 
     Returns (k, exact): the image is made of k x k blocks. exact=False means the
     blocks are only approximately uniform (e.g. JPEG-saved afterwards): almost
-    every strong edge lies on the k-pixel grid.
+    every strong edge lies on the k-pixel grid, spread over many grid lines (the
+    straight frame of a shaded icon only touches a few).
     """
-    arr = np.asarray(img.convert("RGBA"), dtype=np.int16)
+    arr = np.array(img.convert("RGBA"), dtype=np.int16)
+    arr[arr[..., 3] == 0] = 0   # the hidden color of transparent pixels does not matter
     h, w = arr.shape[:2]
     candidates = [k for k in range(max_scale, 1, -1)
                   if h % k == 0 and w % k == 0 and h // k >= 4 and w // k >= 4]
@@ -69,8 +71,9 @@ def detect_block_scale(img: Image.Image, max_scale: int = 16) -> tuple[int, bool
     if total < 24:
         return 1, True
     for k in candidates:
-        on = int(sx[:, np.arange(w - 1) % k == k - 1].sum() + sy[np.arange(h - 1) % k == k - 1, :].sum())
-        if on / total >= 0.95:
+        gx, gy = sx[:, k - 1::k], sy[k - 1::k, :]
+        used = int(gx.any(axis=0).sum() + gy.any(axis=1).sum())
+        if (gx.sum() + gy.sum()) / total >= 0.95 and used >= 0.25 * (gx.shape[1] + gy.shape[0]):
             return k, False
     return 1, True
 

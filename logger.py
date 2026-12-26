@@ -22,6 +22,7 @@ import logging
 import sys
 import threading
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -101,6 +102,15 @@ def _install_exception_hooks(logger: logging.Logger):
     threading.excepthook = lambda args: handle(args.exc_type, args.exc_value, args.exc_traceback)
 
 
+def _report_handler_error(_record):
+    """Print a failure of a log handler to the real stderr. sys.stderr leads back
+    into the logger (see setup_logging), which would fail again, endlessly."""
+    try:
+        traceback.print_exc(file=sys.__stderr__)
+    except Exception:
+        pass
+
+
 def setup_logging(level: int = logging.INFO) -> logging.Logger:
     """Configure the root logger. Call once at program start."""
     root = logging.getLogger()
@@ -119,6 +129,7 @@ def setup_logging(level: int = logging.INFO) -> logging.Logger:
     tracker = ActivityTracker()
 
     for h in (file_handler, console_handler, tracker):
+        h.handleError = _report_handler_error
         root.addHandler(h)
 
     # Route print() output and stray stderr writes into the log as well.

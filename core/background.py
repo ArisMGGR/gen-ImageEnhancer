@@ -19,11 +19,10 @@ from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
-from scipy import ndimage
 
 from config import settings
 from core.engines.base import Progress, no_progress
-from core.imageops import bleed_colors
+from core.imageops import bleed_colors, has_transparency
 from core.models import CUTOUT_MODEL, is_downloaded, model_path
 
 log = logging.getLogger(__name__)
@@ -83,8 +82,33 @@ def inspect_border(img: Image.Image) -> Border:
 
 # ---------------------------------------------------------------- color method
 
+def _nearby_alpha(rgb: np.ndarray, bg: np.ndarray, region: np.ndarray, todo: np.ndarray,
+                  radius: int, max_off: float) -> np.ndarray:
+    """Alpha of the `todo` pixels, measured against the color right next to them.
+
+    For thin outlines and lines whose color differs from the icon's solid parts:
+    a pixel is semi-transparent only when a nearby pixel lies further away from
+    the background in the same color direction; otherwise it is opaque.
+    """
+    h, w = region.shape
+    ys, xs = np.nonzero(todo)
+    diff = rgb[ys, xs] - bg
+    alpha = np.ones(len(ys), dtype=np.float32)
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            ny, nx = np.clip(ys + dy, 0, h - 1), np.clip(xs + dx, 0, w - 1)
+            other = rgb[ny, nx] - bg
+            t = (diff * other).sum(1) / np.maximum((other * other).sum(1), 1e-6)
+            off = np.linalg.norm(diff - t[:, None] * other, axis=1)
+            ok = ~region[ny, nx] & (off <= max_off) & (t > 0)
+            alpha = np.where(ok, np.minimum(alpha, t), alpha)
+    return alpha
+
+
 def remove_by_color(img: Image.Image, color: tuple[int, int, int], tolerance: float) -> Image.Image:
     """Remove the background color connected to the image border, with soft edges."""
+    from scipy import ndimage  # not at the top: a blocked scipy must not stop the whole app
+
     rgba = img.convert("RGBA")
     arr = np.asarray(rgba, dtype=np.float32)
     rgb, alpha = arr[..., :3], arr[..., 3] / 255.0
@@ -119,6 +143,11 @@ def remove_by_color(img: Image.Image, color: tuple[int, int, int], tolerance: fl
     proj = np.einsum("ijk,ijk->ij", rgb - bg, d_fb) / np.maximum(denom, 1e-6)
     # Foreground almost the same color as the background: keep it opaque.
     a = np.where(denom < tolerance ** 2, 1.0, np.clip(proj, 0.0, 1.0))
+    # Not a mix of B and F at all: a thin outline or line in another color.
+    off = np.linalg.norm(rgb - bg - a[..., None] * d_fb, axis=2)
+    other = band & (denom >= tolerance ** 2) & (proj < 1.0) & (off > max(tolerance, MATCH_DIST))
+    if other.any():
+        a[other] = _nearby_alpha(rgb, bg, region, other, radius, tolerance)
     a = np.where(a < 0.04, 0.0, a)
     a = np.where(a > 0.96, 1.0, a)
 
@@ -216,7 +245,19 @@ def ai_available() -> tuple[bool, str]:
     return BIREFNET.availability()
 
 
-def remove_background(img: Image.Image, progress: Progress = no_progress) -> Cutout:
+def remove_background(img: Image.Image, progress: Progress = no_progress,
+                      content: tuple[int, int, int, int] | None = None) -> Cutout:
+    """`content`: the area inside transparent padding (Result.content), if any. The
+    padding is left out, or it would hide the real border of the image. Not for an
+    image with transparency of its own: its border may be the icon, not a background."""
+    inner = img.crop(content) if content is not None else None
+    if inner is not None and not has_transparency(inner):
+        cut = remove_background(inner, progress)
+        canvas = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        canvas.paste(cut.image, content[:2])
+        cut.image = canvas
+        return cut
+
     started = time.perf_counter()
     progress(0.05, "Checking the background")
     border = inspect_border(img)

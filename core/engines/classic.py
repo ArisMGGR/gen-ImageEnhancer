@@ -3,7 +3,7 @@
 from PIL import Image
 
 from core.engines.base import Choice, Engine, Progress, no_progress
-from core.imageops import lanczos, unsharp
+from core.imageops import lanczos, merge_alpha, split_alpha, unsharp
 
 
 class ClassicEngine(Engine):
@@ -20,8 +20,11 @@ class ClassicEngine(Engine):
                 progress: Progress = no_progress) -> Image.Image:
         progress(0.1, "Resizing")
         w, h = img.size
-        out = lanczos(img.convert("RGBA"), (w * scale, h * scale))
+        # Colors and alpha apart: sharpening must not see the black of transparent pixels.
+        rgb, alpha = split_alpha(img.convert("RGBA"))
+        out = lanczos(rgb, (w * scale, h * scale))
         if choice != "plain":
             out = unsharp(out, radius=max(1.0, scale / 3), percent=70)
+        out = merge_alpha(out, alpha)
         progress(1.0, "Done")
         return out

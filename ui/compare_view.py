@@ -1,6 +1,6 @@
 """Before/after viewer: slider (wipe) or side-by-side, synced zoom and pan.
 
-The original is stretched to the result's size with nearest-neighbour, so you
+The original is enlarged to the result's size with nearest-neighbour, so you
 compare the same area pixel for pixel. Zoomed in, both are drawn without
 smoothing so individual pixels stay visible. A checkerboard shows transparency.
 """
@@ -97,6 +97,16 @@ class CompareView(QWidget):
         return QRectF(c.x() - self.center.x() * self.zoom, c.y() - self.center.y() * self.zoom,
                       w * self.zoom, h * self.zoom)
 
+    def _before_rect(self, rect: QRectF) -> QRectF:
+        """Where the original belongs inside `rect`: a result of another shape is
+        padded (see fit_to_box), so the original covers only the middle part."""
+        w, h = self._space_size()
+        bw, bh = self._before.width(), self._before.height()
+        ratio = min(w / bw, h / bh)
+        nw, nh = max(1, round(bw * ratio)), max(1, round(bh * ratio))
+        return QRectF(rect.x() + (w - nw) // 2 * self.zoom, rect.y() + (h - nh) // 2 * self.zoom,
+                      nw * self.zoom, nh * self.zoom)
+
     def _set_zoom(self, zoom: float, anchor: QPointF | None):
         zoom = max(_MIN_ZOOM, min(_MAX_ZOOM, zoom))
         if anchor is not None:
@@ -159,7 +169,7 @@ class CompareView(QWidget):
         before, after = self._before, self._after or self._before
         if self.mode == SIDE_BY_SIDE:
             left, right = panes
-            self._draw_image(p, before, self._image_rect(left), left)
+            self._draw_image(p, before, self._before_rect(self._image_rect(left)), left)
             self._draw_image(p, after, self._image_rect(right), right)
             p.fillRect(QRectF(left.right(), 0, 2, self.height()), QColor(theme.BORDER))
             self._label(p, "BEFORE", left.left() + 10, 10)
@@ -169,7 +179,7 @@ class CompareView(QWidget):
             rect = self._image_rect(pane)
             sx = self._split_x()
             self._draw_image(p, after, rect, QRectF(sx, 0, pane.width() - sx, pane.height()))
-            self._draw_image(p, before, rect, QRectF(0, 0, sx, pane.height()))
+            self._draw_image(p, before, self._before_rect(rect), QRectF(0, 0, sx, pane.height()))
             # Divider with handle
             p.setPen(QPen(QColor(theme.ACCENT), 2))
             p.drawLine(QPointF(sx, 0), QPointF(sx, self.height()))

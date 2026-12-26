@@ -20,7 +20,6 @@ class ModelInfo:
     file: str          # file name inside models/
     url: str
     sha256: str
-    scale: int         # native upscale factor of the network
     good_for: str      # short hint shown in the GUI
 
 
@@ -31,7 +30,6 @@ MODELS = [
         file="RealESRGAN_x4plus_anime_6B.pth",
         url=f"{_RELEASES}/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
         sha256="f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da",
-        scale=4,
         good_for="Shaded items and illustrations; also cleans JPEG artifacts",
     ),
     ModelInfo(
@@ -40,7 +38,6 @@ MODELS = [
         file="realesr-animevideov3.pth",
         url=f"{_RELEASES}/v0.2.5.0/realesr-animevideov3.pth",
         sha256="b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d",
-        scale=4,
         good_for="Flat icons and logos with clean lines; very fast",
     ),
     ModelInfo(
@@ -49,7 +46,6 @@ MODELS = [
         file="realesr-general-x4v3.pth",
         url=f"{_RELEASES}/v0.2.5.0/realesr-general-x4v3.pth",
         sha256="8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292",
-        scale=4,
         good_for="Noisy or textured items that look odd with the anime models",
     ),
 ]
@@ -63,7 +59,6 @@ CUTOUT_MODEL = ModelInfo(
     file="BiRefNet-general-epoch_244.onnx",
     url="https://github.com/ZhengPeng7/BiRefNet/releases/download/v1/BiRefNet-general-epoch_244.onnx",
     sha256="58f621f00f5d756097615970a88a791584600dcf7c45b18a0a6267535a1ebd3c",
-    scale=1,
     good_for="Cuts the subject out of busy backgrounds",
 )
 
@@ -132,8 +127,10 @@ def download_all(models_dir: Path, say=print) -> list[str]:
 
 
 if __name__ == "__main__":
-    root = Path(__file__).resolve().parent.parent
-    problems = download_all(root / "models")
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from config import settings  # standard library only
+
+    problems = download_all(settings.models_dir)
     for p in problems:
         print(p)
     sys.exit(1 if problems else 0)

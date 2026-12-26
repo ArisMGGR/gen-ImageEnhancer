@@ -78,5 +78,6 @@ models/*
 *.safetensors
 # Images the user enhanced while testing locally
 output/
+test-photos/
 # Private planning notes (describe this PC's hardware and setup)
 PLAN.md

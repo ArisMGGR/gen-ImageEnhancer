@@ -1,6 +1,7 @@
 """Main window: toolbar, before/after view, settings panel, status bar."""
 
 import logging
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, Q
 
 from config import APP_NAME, ROOT, settings
 from core.analyze import analyze
-from core.export import FORMATS, save
+from core.export import FORMATS, output_path, save
 from core.pipeline import Result, load_image
 from ui.compare_view import SIDE_BY_SIDE, SLIDER, CompareView
 from ui.settings_panel import SettingsPanel
@@ -34,6 +35,16 @@ def qimage_to_pil(qimg: QImage) -> Image.Image:
     return Image.frombuffer("RGBA", (w, h), bytes(qimg.constBits())[: bpl * h], "raw", "RGBA", bpl, 1).copy()
 
 
+@contextmanager
+def wait_cursor():
+    """Busy mouse cursor: opening a very large image takes seconds."""
+    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        yield
+    finally:
+        QApplication.restoreOverrideCursor()
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -50,6 +61,9 @@ class MainWindow(QMainWindow):
         self.result: Result | None = None
         self.worker: EnhanceWorker | BackgroundWorker | None = None
         self._stale = False
+        self._job_engine = ""     # engine and describe_job() of the running job ...
+        self._job_name = ""
+        self._result_name = ""    # ... and of the job that made self.result
 
         # ---- central area
         central = QWidget()
@@ -91,8 +105,13 @@ class MainWindow(QMainWindow):
         (self.act_side if mode == SIDE_BY_SIDE else self.act_slider).trigger()
 
         self.warmup = WarmupWorker(self)
-        self.warmup.ready.connect(self.device_label.setText)
+        self.warmup.ready.connect(self._warmed_up)
         self.warmup.start()
+
+    def _warmed_up(self, text: str):
+        self.device_label.setText(text)
+        if not (self.worker and self.worker.isRunning()):   # else _set_idle does it
+            self.panel.refresh_engines()
 
     # ------------------------------------------------------------ toolbar
 
@@ -150,7 +169,8 @@ class MainWindow(QMainWindow):
 
     def open_path(self, path: Path):
         try:
-            img, fmt = load_image(path)
+            with wait_cursor():
+                img, fmt = load_image(path)
         except Exception as exc:
             log.exception("Could not open %s", path)
             QMessageBox.warning(self, APP_NAME, f"Could not open {path.name}:\n{exc}")
@@ -174,7 +194,8 @@ class MainWindow(QMainWindow):
             self.panel.set_status("Wait for the current job to finish.", error=True)
             return
         self.source, self.source_path, self.result = img, path, None
-        analysis = analyze(img, fmt)
+        with wait_cursor():
+            analysis = analyze(img, fmt)
         log.info("Opened %s (%dx%d, %s): %s %s", name, img.width, img.height, fmt or "-",
                  analysis.label, analysis.stats)
         self.panel.set_image(name, img.size, analysis)
@@ -185,18 +206,37 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ enhancing
 
+    def _start(self, worker: EnhanceWorker | BackgroundWorker):
+        self.worker = worker
+        worker.finished.connect(self._worker_finished)
+        self.panel.set_busy(True)
+        self.act_save.setEnabled(False)
+        worker.start()
+
+    def _worker_finished(self):
+        worker = self.sender()
+        if worker is self.worker:
+            self.worker = None
+        worker.deleteLater()   # a child of the window: would keep its image forever
+
+    def _set_idle(self):
+        self.panel.set_busy(False)
+        self.act_save.setEnabled(self.result is not None)
+        self.view.set_busy("")
+        self.panel.refresh_engines()   # the job may have shown that an engine is blocked
+
     def enhance(self):
         if self.source is None or (self.worker and self.worker.isRunning()):
             return
         job = self.panel.job()
-        self.worker = EnhanceWorker(self.source, job, self.panel.remove_background(), self)
-        self.worker.progress.connect(self._progress)
-        self.worker.succeeded.connect(self._done)
-        self.worker.failed.connect(self._failed)
-        self.panel.set_busy(True)
+        self._job_engine, self._job_name = job.engine, self.panel.describe_job()
+        worker = EnhanceWorker(self.source, job, self.panel.remove_background(), self)
+        worker.progress.connect(self._progress)
+        worker.succeeded.connect(self._done)
+        worker.failed.connect(self._failed)
         self.panel.set_status("Working ...")
         self.view.set_busy("Enhancing ...")
-        self.worker.start()
+        self._start(worker)
 
     def _progress(self, fraction: float, message: str):
         self.panel.set_progress(fraction, message)
@@ -205,9 +245,9 @@ class MainWindow(QMainWindow):
 
     def _done(self, result: Result):
         self.result = result
+        self._result_name = self._job_name
         self._stale = False
-        self.panel.set_busy(False)
-        self.view.set_busy("")
+        self._set_idle()
         if result.cutout is None:
             self.panel.set_remove_background(False)   # removal failed: show the enhanced image
         self._show_result()
@@ -216,7 +256,6 @@ class MainWindow(QMainWindow):
         notes = ("\n" + "\n".join(notes)) if notes else ""
         self.panel.set_status(f"Done in {result.seconds:.2f} s: {w} x {h} px{notes}")
         self.panel.set_can_save(True)
-        self.act_save.setEnabled(True)
 
     def _shown_image(self) -> Image.Image | None:
         """The image on the After side: the cut-out when the box is ticked."""
@@ -243,33 +282,35 @@ class MainWindow(QMainWindow):
             if self.result.cutout is not None:
                 self.panel.set_status(self.result.cutout.note if on else "Background restored.")
             return
-        self.worker = BackgroundWorker(self.result.image, self)
-        self.worker.progress.connect(self._progress)
-        self.worker.succeeded.connect(self._background_done)
-        self.worker.failed.connect(self._background_failed)
-        self.panel.set_busy(True)
+        worker = BackgroundWorker(self.result.image, self.result.content, self)
+        worker.progress.connect(self._progress)
+        worker.succeeded.connect(self._background_done)
+        worker.failed.connect(self._background_failed)
         self.panel.set_status("Removing background ...")
         self.view.set_busy("Removing background ...")
-        self.worker.start()
+        self._start(worker)
 
     def _background_done(self, cutout):
-        self.panel.set_busy(False)
-        self.view.set_busy("")
+        self._set_idle()
         if self.result is not None:
             self.result.cutout = cutout
             self._show_result()
         self.panel.set_status(cutout.note)
 
     def _background_failed(self, message: str):
-        self.panel.set_busy(False)
-        self.view.set_busy("")
+        self._set_idle()
         self.panel.set_remove_background(False)
         self.panel.set_status(f"Background removal failed: {message}", error=True)
 
     def _failed(self, message: str):
-        self.panel.set_busy(False)
-        self.view.set_busy("")
+        self._set_idle()
         self.panel.set_status(f"Failed: {message}", error=True)
+        # The engine turned out to be blocked and the panel moved on to Classic
+        # (here or in _warmed_up): show a first result with that instead.
+        if self.result is None and self.panel.job().engine != self._job_engine:
+            if self.worker:
+                self.worker.wait()   # it is just returning from run()
+            self.enhance()
 
     def _settings_changed(self):
         if self.result is not None:
@@ -279,7 +320,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ saving
 
     def save_as(self):
-        if self.result is None:
+        if self.result is None or not self.act_save.isEnabled():   # not enabled: a job is running
             return
         fmt = self.panel.output_format()
         image = self._shown_image()
@@ -292,7 +333,7 @@ class MainWindow(QMainWindow):
         stem = self.source_path.stem if self.source_path else "pasted"
         folder = (settings.default_output_dir or self.prefs.value("save_dir", "")
                   or (str(self.source_path.parent) if self.source_path else str(Path.home())))
-        suggestion = str(Path(folder) / f"{stem}_{self.panel.describe_job()}{ext}")
+        suggestion = str(Path(folder) / f"{stem}_{self._result_name}{ext}")
         path, _ = QFileDialog.getSaveFileName(self, "Save enhanced image", suggestion, f"{label} (*{ext})")
         if not path:
             return
@@ -300,6 +341,11 @@ class MainWindow(QMainWindow):
             answer = QMessageBox.question(
                 self, APP_NAME, "The settings changed since this result was made.\n"
                                 "Save the result shown anyway?")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        final = output_path(path, fmt)
+        if final != Path(path) and final.exists():   # the dialog only asked about `path`
+            answer = QMessageBox.question(self, APP_NAME, f"{final.name} already exists.\nReplace it?")
             if answer != QMessageBox.StandardButton.Yes:
                 return
         try:
@@ -345,6 +391,8 @@ class MainWindow(QMainWindow):
             self.open_path(Path(md.urls()[0].toLocalFile()))
         elif md.hasImage():
             self._set_source(qimage_to_pil(QImage(md.imageData())), "Dropped image", "", None)
+        else:
+            self.panel.set_status("The dropped item holds no image.", error=True)
 
     def closeEvent(self, e):
         # A QThread destroyed while running aborts the process: let both finish.

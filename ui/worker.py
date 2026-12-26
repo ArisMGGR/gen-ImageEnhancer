@@ -31,7 +31,7 @@ class EnhanceWorker(QThread):
         if self.remove_background:
             # A failed removal still shows the enhanced image.
             try:
-                result.cutout = background.remove_background(result.image, report)
+                result.cutout = background.remove_background(result.image, report, result.content)
             except Exception as exc:
                 log.exception("Background removal failed")
                 result.notes.append(f"Background removal failed: {exc}")
@@ -44,13 +44,15 @@ class BackgroundWorker(QThread):
     succeeded = Signal(object)    # background.Cutout
     failed = Signal(str)
 
-    def __init__(self, image, parent=None):
+    def __init__(self, image, content=None, parent=None):
         super().__init__(parent)
         self.image = image
+        self.content = content    # Result.content
 
     def run(self):
         try:
-            cut = background.remove_background(self.image, lambda f, m="": self.progress.emit(f, m))
+            cut = background.remove_background(self.image, lambda f, m="": self.progress.emit(f, m),
+                                               self.content)
         except Exception as exc:
             log.exception("Background removal failed")
             self.failed.emit(str(exc) or exc.__class__.__name__)

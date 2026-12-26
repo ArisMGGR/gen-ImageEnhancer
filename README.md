@@ -52,6 +52,9 @@ the **`gen-ImageEnhancer.lnk`** shortcut. Copy that shortcut to your Desktop or 
 
 To remove the shortcut: `Install.bat --uninstall`.
 
+Linux (Ubuntu/Debian): run **`./install.sh`** from the project folder as your normal user, not with sudo.
+It does the same setup, but creates no shortcut; start the app with `venv/bin/python main.py`.
+
 Manual setup, if you prefer:
 
 ```

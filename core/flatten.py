@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 _MERGE_DISTANCE = 28       # palette colors closer than this are the same color
+_DETAIL_DISTANCE = 70      # small details must differ this much; JPEG noise differs less
 _MIN_SHARE = 0.004         # colors covering less of the flat area are ignored
 _CHUNK = 1 << 20           # pixels per block, keeps memory use bounded
 
@@ -61,7 +62,41 @@ def find_palette(img: Image.Image, max_colors: int = 12) -> np.ndarray:
             weights.append(counts[i])
     total = sum(weights)
     keep = [c for c, w in zip(merged, weights) if w / total >= _MIN_SHARE]
-    return np.array(keep[:max_colors], dtype=np.float32)
+    return _add_small_details(arr, flat, keep[:max_colors], max_colors)
+
+
+def _add_small_details(arr: np.ndarray, flat: np.ndarray, palette: list, max_colors: int) -> np.ndarray:
+    """Add colors that cover too little to pass _MIN_SHARE but form a solid patch
+    (an eye, a small dot) clearly different from the palette. Blends of two
+    palette colors are edges, not details."""
+    if len(palette) >= max_colors:
+        return np.array(palette, dtype=np.float32)
+    # A reduced copy is enough to find patches, and keeps big images fast.
+    skip = -(-max(arr.shape[:2]) // 512)  # ceil
+    arr, flat = arr[::skip, ::skip], flat[::skip, ::skip]
+    radius = max(2, max(arr.shape[:2]) // 128)
+    ys, xs = np.nonzero(flat)
+    px = arr[ys, xs].astype(np.float32)
+    ok = np.ones(len(px), dtype=bool)
+    for i, a in enumerate(palette):
+        for b in palette[i:]:   # a == b: the color itself
+            ab = b - a
+            t = np.clip(((px - a) @ ab) / max(float(ab @ ab), 1e-6), 0.0, 1.0)
+            ok &= np.linalg.norm(px - a - t[:, None] * ab, axis=1) > _DETAIL_DISTANCE
+    far = np.zeros(flat.shape, dtype=bool)
+    far[ys[ok], xs[ok]] = True
+    while far.any() and len(palette) < max_colors:
+        # Pixels whose whole (2 * radius + 1) square is far from every palette color.
+        mean = Image.fromarray(far.astype(np.uint8) * 255).filter(ImageFilter.BoxBlur(radius))
+        solid = arr[np.asarray(mean) == 255].astype(np.float32)
+        if len(solid) == 0:
+            break
+        near = np.linalg.norm(solid - solid[0], axis=1) <= _MERGE_DISTANCE
+        color = solid[near].mean(axis=0)
+        palette.append(color)
+        far &= (np.linalg.norm(arr - color, axis=2) > _MERGE_DISTANCE) \
+            & (np.linalg.norm(arr - solid[0], axis=2) > _MERGE_DISTANCE)
+    return np.array(palette, dtype=np.float32)
 
 
 def flatten_colors(img: Image.Image, palette: np.ndarray | None = None) -> Image.Image:

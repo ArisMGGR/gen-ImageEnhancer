@@ -11,7 +11,7 @@ import re
 from PIL import Image
 
 from core.engines.base import Choice, Engine, Progress, no_progress
-from core.imageops import bleed_colors, has_transparency, lanczos
+from core.imageops import bleed_colors, clean_alpha, has_transparency, lanczos
 
 _TRACE_MIN_SIDE = 384
 
@@ -104,6 +104,19 @@ def _enlarge_for_tracing(img: Image.Image, progress: Progress) -> Image.Image:
     return lanczos(img, (img.width * factor, img.height * factor))
 
 
+def _is_translucent(img: Image.Image) -> bool:
+    """Does the image have areas (not just edges) that are partly transparent?"""
+    alpha = np.asarray(img.getchannel("A"), dtype=np.int16)
+    if min(alpha.shape) < 3:
+        return False
+    # Highest minus lowest alpha of every 3x3 square: large on anti-aliased edges.
+    squares = np.lib.stride_tricks.sliding_window_view(alpha, (3, 3))
+    spread = squares.max(axis=(2, 3)) - squares.min(axis=(2, 3))
+    middle = alpha[1:-1, 1:-1]
+    area = int(((spread <= 32) & (middle >= 16) & (middle < 240)).sum())
+    return area >= max(4, 0.002 * alpha.size)
+
+
 def render_svg(svg: str, size: tuple[int, int], view: tuple[int, int]) -> Image.Image:
     """Render SVG text to an RGBA image of `size`; `view` is the traced image size."""
     from PySide6.QtCore import QByteArray, QRectF
@@ -167,7 +180,11 @@ class VectorizeEngine(Engine):
         out = render_svg(svg, out_size, src.size)
 
         # Transparency: trace the outline separately as one black/white mask.
-        if has_transparency(src):
+        if _is_translucent(img.convert("RGBA")):
+            # A black/white mask would make these areas vanish or turn opaque.
+            alpha = src.getchannel("A").resize(out_size, Image.Resampling.LANCZOS)
+            out.putalpha(clean_alpha(alpha))
+        elif has_transparency(src):
             progress(0.7, "Tracing outline")
             mask = src.getchannel("A").point(lambda a: 0 if a >= 128 else 255)
             mask_rgba = Image.merge("RGBA", (mask, mask, mask, Image.new("L", src.size, 255)))

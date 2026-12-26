@@ -27,4 +27,4 @@ Only the latest commit on `main` is supported.
   upstream project; the app only opens images you choose yourself.
 - Findings that require an attacker to already have write access to the project
   folder or to your Windows user account.
-- See the Limitations section of the [README](README.md).
+- See the Limitations section of the [README](../README.md).

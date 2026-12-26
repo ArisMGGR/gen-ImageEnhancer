@@ -44,6 +44,7 @@ class SettingsPanel(QWidget):
         self._suggested_engine = ""
         self._suggested_choice = ""
         self._loading = False
+        self._can_save = False
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 14)
@@ -204,10 +205,20 @@ class SettingsPanel(QWidget):
         self.set_has_image(True)
         self._update_output_label()
 
+    def refresh_engines(self):
+        """Update which engines are usable. If the selected one no longer is,
+        select Classic instead."""
+        if self._suggested_engine and not ENGINES[self._suggested_engine].availability()[0]:
+            self._suggested_engine, self._suggested_choice = "classic", "sharpen"
+        self._refresh_engine_availability()
+        if not ENGINES[self.engine_combo.currentData()].availability()[0]:
+            self._select(self.engine_combo, "classic")
+
     def set_has_image(self, has: bool):
         self.enhance_btn.setEnabled(has)
 
     def set_can_save(self, can: bool):
+        self._can_save = can
         self.save_btn.setEnabled(can)
         self.bg_check.setEnabled(can)   # needs an enhanced result first
 
@@ -223,11 +234,12 @@ class SettingsPanel(QWidget):
     def set_busy(self, busy: bool):
         for w in (self.enhance_btn, self.engine_combo, self.choice_combo, self.scale_combo,
                   self.preset_combo, self.w_spin, self.h_spin, self.scale_radio, self.size_radio,
-                  self.cleanup_check, self.flatten_check, self.bg_check):
+                  self.cleanup_check, self.flatten_check, self.bg_check, self.save_btn):
             w.setEnabled(not busy)
         if not busy:
             self.flatten_check.setEnabled(self.engine_combo.currentData() in FLATTEN_ENGINES)
-            self.bg_check.setEnabled(self.save_btn.isEnabled())
+            self.bg_check.setEnabled(self._can_save)
+            self.save_btn.setEnabled(self._can_save)
             self._enable_size_widgets()   # only re-enables; must not report a settings change
         self.progress.setVisible(busy)
         self.progress.setValue(0)

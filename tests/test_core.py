@@ -41,6 +41,9 @@ def test_detects_shaded_item():
 def test_detects_jpeg_damage():
     a = an.analyze(samples.jpeg_damaged(samples.flat_logo(128)), "JPEG")
     assert a.jpeg_damage, a.stats
+    # Without the format name (e.g. pasted), the 8x8 block edges must give it away.
+    a = an.analyze(samples.jpeg_damaged(samples.shaded_item(128)))
+    assert a.jpeg_damage, a.stats
 
 
 # ---------------------------------------------------------------- helpers
@@ -72,6 +75,8 @@ def test_pixel_scaler_keeps_palette():
     before = {tuple(c) for c in np.asarray(img).reshape(-1, 4)}
     after = {tuple(c) for c in np.asarray(out).reshape(-1, 4)}
     assert after <= before
+    nearest = ENGINES["pixel"].upscale(img, 4, "nearest")
+    assert not np.array_equal(np.asarray(out), np.asarray(nearest))  # diagonals are smoothed
 
 
 def test_vectorize_keeps_transparent_background():
@@ -80,7 +85,7 @@ def test_vectorize_keeps_transparent_background():
     assert alpha[0, 0] == 0 and alpha[128, 128] == 255
 
 
-ai_ok = ENGINES["ai"].availability()[0]
+ai_ok = ENGINES["ai"].ready()   # also False when PyTorch is installed but blocked
 
 
 @pytest.mark.skipif(not ai_ok, reason="AI engine or models not available")

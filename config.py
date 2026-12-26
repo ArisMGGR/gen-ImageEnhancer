@@ -34,13 +34,22 @@ class Settings:
     default_scale: int = 4
 
 
+def _decode(raw: bytes) -> str:
+    """conf.env may be edited by hand: UTF-8, else Notepad's UTF-16 or ANSI."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", errors="replace")
+    try:
+        return raw.decode("utf-8-sig")   # -sig: a BOM must not become part of the first key
+    except UnicodeDecodeError:
+        return raw.decode("mbcs" if os.name == "nt" else "latin-1", errors="replace")
+
+
 def read_conf(path: Path) -> dict[str, str]:
     """KEY=value lines; one pair of surrounding quotes is removed, nothing else
     (no escapes: Windows paths stay literal). Same rules as read_conf in setup_wizard.py."""
     values = {}
     if path.exists():
-        # utf-8-sig: a BOM from a hand-edited file must not become part of the first key.
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
+        for line in _decode(path.read_bytes()).splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 key, _, value = line.partition("=")

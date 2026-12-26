@@ -57,18 +57,23 @@ SHORTCUT_APP_ID = "gen-ImageEnhancer.App"  # same AppUserModelID the app sets at
 #   secret    True: typed hidden, shown masked (last 4 characters only)
 #   required  True: can't be left empty
 #   comment   optional line written above the key in conf.env
+#   valid     optional function: is this (non-empty) value allowed?
 SETTINGS = [
     {"key": "DEVICE", "prompt": "Run the AI on (auto / cuda / cpu)", "default": "auto",
+     "valid": lambda v: v.lower() in ("auto", "cuda", "cpu"),
      "comment": "auto = NVIDIA GPU when available, otherwise the CPU"},
     {"key": "USE_FP16", "prompt": "Use half precision on the GPU (true / false)", "default": "true",
+     "valid": lambda v: v.lower() in ("1", "true", "yes", "on", "0", "false", "no", "off"),
      "comment": "Faster and uses less GPU memory; set false if results look wrong"},
     {"key": "TILE_SIZE", "prompt": "AI tile size in pixels (0 = no tiling)", "default": "512",
+     "valid": lambda v: v.isdecimal(),
      "comment": "Large images are processed in tiles of this size to fit in GPU memory"},
     {"key": "MODELS_DIR", "prompt": "Folder for the AI models", "default": "models",
      "comment": "Relative to the project folder, or an absolute path"},
     {"key": "DEFAULT_OUTPUT_DIR", "prompt": "Default folder to save results (empty = last folder saved to, else next to the original)",
      "default": "", "comment": "Where the Save dialog opens first"},
     {"key": "DEFAULT_SCALE", "prompt": "Default scale factor (2, 3, 4, 6 or 8)", "default": "4",
+     "valid": lambda v: v in ("2", "3", "4", "6", "8"),
      "comment": "Pre-selected scale when the app starts"},
 ]
 
@@ -88,7 +93,9 @@ def check_settings(values):
     say("  Downloading AI models (about 1 GB, once; mostly the background-removal model) ...")
     errors = download_all(models_dir, say=say)
     if errors:
-        return "Some AI models could not be downloaded:\n  " + "\n  ".join(errors)
+        # Not fatal: the other engines work without the models.
+        say("  Warning: some AI models could not be downloaded:\n    " + "\n    ".join(errors))
+        say("  The app works without them, but AI features will be unavailable. Run this again to retry.")
 
     py = venv_python()
     if py.exists():
@@ -232,11 +239,21 @@ def unquote(value):
     return value
 
 
+def decode_conf(raw):
+    """Same as _decode in config.py: UTF-8, else UTF-16 or ANSI from a hand edit."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", errors="replace")
+    try:
+        return raw.decode("utf-8-sig")   # -sig: drop a BOM
+    except UnicodeDecodeError:
+        return raw.decode("mbcs" if IS_WINDOWS else "latin-1", errors="replace")
+
+
 def read_conf(path):
     """Same rules as read_conf in config.py: one pair of quotes removed, no escapes."""
     values = {}
     if path.exists():
-        for line in path.read_text(encoding="utf-8-sig").splitlines():   # -sig: drop a BOM
+        for line in decode_conf(path.read_bytes()).splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 key, _, value = line.partition("=")
@@ -271,13 +288,20 @@ def collect_settings():
 
     values = {}
     for s in SETTINGS:
+        valid = s.get("valid", lambda _value: True)
         default = current.get(s["key"]) or s.get("default", "")
+        if default and not valid(default):
+            say(f"  {s['key']}={default} in conf.env is not a valid value; using {s.get('default', '')} instead.")
+            default = s.get("default", "")
         optional = not s.get("required")
         prompt = s["prompt"] + (" (- to clear)" if optional and default else "")
         while True:
             value = unquote(ask(prompt, default, s.get("secret", False)).strip())
             if optional and value == "-":   # Enter keeps the current value; "-" empties it
                 value = ""
+            if value and not valid(value):
+                say("    Not a valid value; choose one of those in the question.")
+                continue
             if value or not s.get("required"):
                 break
             if not INTERACTIVE:
